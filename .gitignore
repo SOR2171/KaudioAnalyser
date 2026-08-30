@@ -5,6 +5,7 @@ build/
 !**/src/test/**/build/
 
 src/**/resources/**
+local.properties
 
 ### IntelliJ IDEA ###
 .idea/modules.xml
