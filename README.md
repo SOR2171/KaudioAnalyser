@@ -42,7 +42,7 @@ repositories {
 }
 
 dependencies {
-    implementation("io.github.sor2171:kaudioanalyser:1.4.2")
+    implementation("io.github.sor2171:kaudioanalyser:1.5.0")
 }
 ```
 

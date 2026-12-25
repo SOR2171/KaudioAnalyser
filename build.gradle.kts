@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "io.github.sor2171"
-version = "1.4.2"
+version = "1.5.0"
 
 repositories {
     mavenCentral()
