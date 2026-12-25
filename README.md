@@ -29,7 +29,10 @@ If you want to view a demo project using KaudioAnalyser, you can check out the
 ### audio analysis
 
 - pitch detection based on FFT or YIN algorithm
-- spectrum analysis
+- real-time spectrum analysis
+- offline audio file segment analysis (`AudioSegmentAnalyzer.analyzeSegment`: RMS/Peak dBFS, median YIN pitch & note/cents, log-spaced frequency band energy)
+- offline 88-key piano-aligned spectrogram matrix (`AudioSegmentAnalyzer.computePianoSpectrogram` & `buildPianoBinRanges`)
+- waveform peak envelope downsampling (`AudioSegmentAnalyzer.buildWaveformPeaks`) and linear resampling (`AudioSegmentAnalyzer.downsampleLinear`)
 
 ## Installation
 
@@ -173,6 +176,38 @@ LaunchedEffect(
 
 ### Audio File Analyze
 
-#### pitch detection
+`AudioSegmentAnalyzer` operates directly on normalized mono PCM `FloatArray` buffers (e.g., decoded via Kodio `AudioFileReader` or FFmpeg).
 
-#### spectrum analysis
+#### pitch detection & segment analysis
+
+```kotlin
+val result: SegmentAnalysisResult = AudioSegmentAnalyzer.analyzeSegment(
+    samples = monoSamples,
+    sampleRate = 22050,
+    startSec = 5.0f,
+    endSec = 15.0f,
+    a4Frequency = 440f,
+    noteStyle = NoteNameStyle.Scientific
+)
+println("${result.noteName} (${result.dominantFrequencyHz} Hz, ${result.cents} cent)")
+println("RMS=${result.rmsDb} dBFS, Peak=${result.peakDb} dBFS")
+```
+
+#### spectrum analysis & waveform peaks
+
+```kotlin
+// 88-key piano-aligned spectrogram columns (each FloatArray has 88 normalized values in 0f..1f)
+val spectrogram: List<FloatArray> = AudioSegmentAnalyzer.computePianoSpectrogram(
+    samples = monoSamples,
+    sampleRate = 22050,
+    a4Frequency = 440f,
+    bufferSize = 2048,
+    maxColumns = 240
+)
+
+// Downsampled waveform amplitude peaks for timeline rendering
+val peaks: FloatArray = AudioSegmentAnalyzer.buildWaveformPeaks(
+    samples = monoSamples,
+    peakCount = 1200
+)
+```
