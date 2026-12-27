@@ -2,6 +2,7 @@ package io.github.sor2171.kaudioanalyser.service
 
 import io.github.sor2171.kaudioanalyser.entity.NoteData
 import io.github.sor2171.kaudioanalyser.entity.NoteNameStyle
+import io.github.sor2171.kaudioanalyser.entity.PianoSpectrogramWindow
 import io.github.sor2171.kaudioanalyser.entity.SegmentAnalysisResult
 import io.github.sor2171.kaudioanalyser.entity.WindowType
 import io.github.sor2171.kaudioanalyser.utils.NoteNameFormatter
@@ -141,6 +142,88 @@ object AudioSegmentAnalyzer {
         }
 
         return columns
+    }
+
+    /**
+     * Computes 88-key piano-aligned spectrogram columns on demand for the visible time window
+     * `[startSec, endSec]` using `hopSize = bufferSize / 2` stepping.
+     *
+     * When the visible range contains fewer than or equal to [maxColumns] hop frames, every single
+     * `bufferSize / 2` frame is computed losslessly so changing `bufferSize` directly changes the
+     * horizontal block density. When zoomed far out, frames are subsampled to [maxColumns] to keep
+     * rendering and memory usage bounded.
+     */
+    fun computePianoSpectrogramRange(
+        samples: FloatArray,
+        sampleRate: Int,
+        startSec: Float,
+        endSec: Float,
+        a4Frequency: Float = 440f,
+        bufferSize: Int = 2048,
+        maxColumns: Int = 480
+    ): PianoSpectrogramWindow {
+        if (samples.isEmpty() || sampleRate <= 0 || maxColumns <= 0) {
+            return PianoSpectrogramWindow(0f, 0f, 0f, emptyList())
+        }
+
+        val fftSize = normalizePowerOfTwo(bufferSize)
+        val hopSize = (fftSize / 2).coerceAtLeast(1)
+        val hopDurationSec = hopSize.toFloat() / sampleRate
+        val durationSec = samples.size.toFloat() / sampleRate
+
+        val safeStart = startSec.coerceIn(0f, durationSec)
+        val safeEnd = endSec.coerceIn(safeStart, durationSec)
+        val startSample = (safeStart * sampleRate).toInt().coerceIn(0, (samples.size - 1).coerceAtLeast(0))
+        val endSample = (safeEnd * sampleRate).toInt().coerceIn(startSample + 1, samples.size)
+        val rangeSamples = endSample - startSample
+
+        // Align to hopSize = bufferSize / 2 grid
+        val rawFrameCount = if (rangeSamples <= fftSize) {
+            1
+        } else {
+            ((rangeSamples - fftSize) / hopSize + 1).coerceAtLeast(1)
+        }
+        val columnCount = rawFrameCount.coerceAtMost(maxColumns)
+        val stepSamples = if (columnCount <= 1) {
+            0f
+        } else if (rawFrameCount <= maxColumns) {
+            hopSize.toFloat()
+        } else {
+            (rangeSamples - fftSize).coerceAtLeast(1).toFloat() / (columnCount - 1)
+        }
+
+        val analyzer = SpectrumAnalyzer(bufferSize = fftSize, minDb = -80f, maxDb = 0f)
+        val pianoBinRanges = buildPianoBinRanges(sampleRate, fftSize, a4Frequency)
+        val windowBuf = FloatArray(fftSize)
+        val columns = ArrayList<FloatArray>(columnCount)
+
+        for (col in 0 until columnCount) {
+            val offset = (startSample + col * stepSamples).toInt()
+                .coerceIn(0, (samples.size - 1).coerceAtLeast(0))
+            val copyLen = (samples.size - offset).coerceAtMost(fftSize)
+            windowBuf.fill(0f)
+            samples.copyInto(windowBuf, 0, offset, offset + copyLen)
+
+            val spectrum = analyzer.processAudioWindow(windowBuf)
+            val pianoSlice = FloatArray(88)
+            for (keyIdx in 0 until 88) {
+                var maxEnergy = 0f
+                for (b in pianoBinRanges[keyIdx]) {
+                    if (b < spectrum.size && spectrum[b] > maxEnergy) {
+                        maxEnergy = spectrum[b]
+                    }
+                }
+                pianoSlice[keyIdx] = maxEnergy
+            }
+            columns.add(pianoSlice)
+        }
+
+        return PianoSpectrogramWindow(
+            startSec = safeStart,
+            endSec = safeEnd,
+            hopDurationSec = hopDurationSec,
+            columns = columns
+        )
     }
 
     /**
@@ -372,10 +455,34 @@ object AudioSegmentAnalyzer {
         return NoteNameFormatter.getNoteData(freq, a4Frequency, noteStyle)
     }
 
+    /**
+     * Extracts the dominant pitch at [timeSec] from a viewport-scoped [PianoSpectrogramWindow].
+     */
+    fun detectPitchFromSpectrogram(
+        window: PianoSpectrogramWindow,
+        timeSec: Float,
+        a4Frequency: Float = 440f,
+        noteStyle: NoteNameStyle = NoteNameStyle.Scientific,
+        minEnergyThreshold: Float = 0.25f
+    ): NoteData {
+        val span = (window.endSec - window.startSec).coerceAtLeast(0f)
+        if (window.columns.isEmpty() || span <= 0f) {
+            return NoteData(name = "--", cent = 0f, frequency = 0f, a4 = a4Frequency, style = noteStyle)
+        }
+        return detectPitchFromSpectrogram(
+            spectrogramColumns = window.columns,
+            durationSec = span,
+            timeSec = (timeSec - window.startSec).coerceIn(0f, span),
+            a4Frequency = a4Frequency,
+            noteStyle = noteStyle,
+            minEnergyThreshold = minEnergyThreshold
+        )
+    }
+
     private fun normalizePowerOfTwo(size: Int): Int {
-        val clamped = size.coerceIn(256, 8192)
+        val clamped = size.coerceIn(256, 32768)
         var pow2 = 256
-        while (pow2 < clamped && pow2 < 8192) {
+        while (pow2 < clamped && pow2 < 32768) {
             pow2 = pow2 shl 1
         }
         return pow2
