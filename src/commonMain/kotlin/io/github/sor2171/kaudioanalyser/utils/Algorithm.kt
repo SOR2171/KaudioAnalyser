@@ -128,6 +128,47 @@ fun Flow<ByteArray>.toAudioWindows(
  * @param bytesPerSample The number of bytes per sample (1 for 8-bit, 2 for 16-bit).
  * @return A normalized [FloatArray] with values ranging from -1.0 to 1.0.
  */
+/**
+ * De-interleaves a raw PCM byte array into normalized per-channel float arrays (`-1f..1f`).
+ *
+ * @param channels Number of interleaved channels in the byte array.
+ * @param bytesPerSample Number of bytes per sample (e.g. 1 for 8-bit unsigned, 2 for 16-bit signed LE).
+ */
+fun ByteArray.toChannelFloatArrays(
+    channels: Int = 1,
+    bytesPerSample: Int = 2
+): Array<FloatArray> {
+    val safeChannels = channels.coerceAtLeast(1)
+    val safeBps = bytesPerSample.coerceAtLeast(1)
+    val frames = (this.size / safeBps) / safeChannels
+    val result = Array(safeChannels) { FloatArray(frames) }
+    val bits = safeBps * 8
+    val mask = if (safeBps > 1) 1L shl (bits - 1) else 0L
+    val fullRange = if (safeBps > 1) 1L shl bits else 0L
+
+    for (i in 0 until frames) {
+        val frameBase = i * safeChannels * safeBps
+        for (ch in 0 until safeChannels) {
+            val baseIndex = frameBase + ch * safeBps
+            var accumulator = 0L
+            for (b in 0 until safeBps) {
+                accumulator = accumulator or ((this[baseIndex + b].toLong() and 0xFFL) shl (b * 8))
+            }
+            result[ch][i] = if (safeBps == 1) {
+                ((accumulator - 128f) / 128f).coerceIn(-1f, 1f)
+            } else {
+                val signedValue = if ((accumulator and mask) != 0L) {
+                    accumulator - fullRange
+                } else {
+                    accumulator
+                }
+                (signedValue.toDouble() / mask.toDouble()).toFloat().coerceIn(-1f, 1f)
+            }
+        }
+    }
+    return result
+}
+
 fun ByteArray.toNormalizedFloatArray(
     channels: Int = 1,
     bytesPerSample: Int = 2
